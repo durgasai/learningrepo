@@ -9,6 +9,10 @@ The project provides both a command-line interface and a local browser UI. Gener
 **AI framework:** CrewAI  
 **Interface:** Local web UI and CLI
 
+## Project Summary
+
+Integrated existing AI and web-search tools into a Python news briefing application. Connected CrewAI’s sequential research and reporting workflow with Tavily, Serper, and DuckDuckGo search, then built a local web interface, SQLite-backed user accounts, per-user briefing history, and Markdown/Mermaid report rendering. Added automated tests for account handling, search behavior, and report formatting. Developed with assistance from GitHub Copilot.
+
 ## Highlights
 
 - Runs sequential AI agents for research and report generation
@@ -206,10 +210,6 @@ The project produces:
 - `data/news_agent.db`: local SQLite account database (Git-ignored; contains account details and password hashes)
 
 Mermaid rendering in the browser loads Mermaid.js from a CDN; an internet connection is required for diagram rendering.
-
-## Resume and LinkedIn Summary
-
-**Built an AI-powered News Research Agent using Python and CrewAI that automates web research and converts recent news into structured, source-cited briefings. Implemented a two-agent sequential workflow, multi-provider web search with fallback handling, report post-processing, Mermaid/Markdown rendering, a local web interface, briefing history/archive storage, and unit-tested formatting and search behavior.**
 
 ## Known Limitations
 
