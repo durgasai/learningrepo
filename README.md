@@ -1,17 +1,17 @@
-# NewsAgent
+# NewsAgent — AI News Briefings on Local Kubernetes
 
-An AI-powered news research application that uses a multi-agent CrewAI workflow to find recent information, compare sources, and generate structured, cited Markdown briefings for a selected topic, category, and country.
+An AI-powered news research application that integrates CrewAI agents with existing web-search tools to find recent information and generate structured, cited Markdown briefings by topic, category, and country.
 
-The project provides both a command-line interface and a local browser UI. Generated reports are saved as Markdown and retained in a browsable local briefing archive.
+The project includes a browser UI and CLI, per-user local accounts and briefing history, and a containerized deployment to a local Kind Kubernetes cluster automated with GitHub Actions.
 
-**Project status:** Completed learning/project prototype  
-**Primary language:** Python  
-**AI framework:** CrewAI  
-**Interface:** Local web UI and CLI
+- **Project status:** Completed learning/project prototype
+- **Language:** Python
+- **AI orchestration:** CrewAI
+- **Deployment:** Docker, Kubernetes (Kind), GitHub Actions
 
 ## Project Summary
 
-Integrated existing AI and web-search tools into a Python news briefing application. Connected CrewAI’s sequential research and reporting workflow with Tavily, Serper, and DuckDuckGo search, then built a local web interface, SQLite-backed user accounts, per-user briefing history, and Markdown/Mermaid report rendering. Added automated tests for account handling, search behavior, and report formatting. Developed with assistance from GitHub Copilot.
+Integrated existing AI and web-search tools into a Python news briefing application. Connected CrewAI’s sequential research and reporting workflow with Tavily, Serper, and DuckDuckGo, then built a local web interface, SQLite-backed accounts, per-user briefing history, and Markdown/Mermaid rendering. Containerized the application and deployed it to a local Kind cluster through a GitHub Actions workflow running on a self-hosted Mac runner. Added automated tests for account handling, search behavior, and report formatting. Developed with assistance from GitHub Copilot.
 
 ## Highlights
 
@@ -25,7 +25,7 @@ Integrated existing AI and web-search tools into a Python news briefing applicat
 - Keeps generated briefing history separate for each signed-in user
 - Includes unit tests for search-provider behavior and report formatting
 
-## How It Works
+## Application Workflow
 
 1. A user enters a topic, category, and country through the CLI or browser UI.
 2. The **Researcher** agent uses `web_search` to collect recent sources and supporting evidence.
@@ -48,6 +48,55 @@ Post-processing
    v
 notes.md + saved_briefings/index.json
 ```
+
+## Development, Infrastructure, and Deployment
+
+The delivery pipeline takes the application from local code changes to a running service:
+
+```text
+Python source + tests
+        |
+        v
+GitHub push to main / manual workflow dispatch
+        |
+        v
+Self-hosted GitHub Actions runner on the Mac
+  1. Install Python dependencies and run unit tests
+  2. Build the Docker image
+  3. Load the image into Kind
+  4. Apply Kubernetes resources and Actions secrets
+  5. Wait for the Deployment rollout
+        |
+        v
+Local Kind cluster -> Service -> http://localhost:8080
+```
+
+### Application development
+
+- Python source is under `src/news_agent/`; CrewAI roles and task instructions are YAML-configured.
+- The research tool uses Tavily first, Serper second, and DuckDuckGo as the fallback.
+- Automated tests cover report formatting, search behavior, account authentication, and per-user briefing isolation.
+
+### Container image
+
+- The [Dockerfile](./Dockerfile) installs locked production dependencies with UV and runs the web UI as a non-root user.
+- The [`.dockerignore`](./.dockerignore) excludes `.env`, local databases, briefing archives, tests, and other non-image files.
+- The deployment stores runtime state on a mounted persistent volume rather than in the image.
+
+### Local Kubernetes infrastructure
+
+- [Kind configuration](./k8s/kind-config.yaml) pins the Kubernetes node image and maps host port `8080` to NodePort `30080`.
+- [Base resources](./k8s/base.yaml) create the `news-agent` namespace, a 2 GiB persistent volume claim, and the NodePort Service.
+- [Deployment manifest](./k8s/deployment.yaml) runs one non-root replica, configures health probes, and mounts persistent state at `/app/persist`.
+- The volume keeps the SQLite account database, briefing archive, and latest report across pod restarts and redeployments. Removing the Kind cluster removes its local data.
+
+### GitHub Actions automation
+
+- [The workflow](./.github/workflows/local-kubernetes.yml) runs on pushes to `main` and on manual dispatch.
+- It requires a **self-hosted macOS runner on the same Mac as the Kind cluster**. A GitHub-hosted runner cannot access a cluster bound to the local machine.
+- The workflow runs tests, creates the Kind cluster if absent, builds and loads the image, creates/updates the Kubernetes Secret, applies the Deployment, and checks rollout status.
+- Configure `OPENAI_API_KEY` as a repository Actions secret. `TAVILY_API_KEY` and `SERPER_API_KEY` are optional Actions secrets. Secret values are injected at deployment time; they are not baked into the image or committed.
+- Only run trusted workflows on a self-hosted runner because jobs can access that machine and configured secrets.
 
 ## Features
 
@@ -84,7 +133,7 @@ Missing sections receive a fallback placeholder, and unquoted Mermaid node label
 
 ## Tech Stack
 
-- **Python 3.10-3.12**
+- **Python 3.10-3.13** (`requires-python = ">=3.10,<3.14"`)
 - **CrewAI 1.9.3** for multi-agent orchestration
 - **Pydantic** for search-tool input validation
 - **Standard-library HTTP server** for the browser UI
@@ -93,6 +142,9 @@ Missing sections receive a fallback placeholder, and unquoted Mermaid node label
 - **OpenAI-compatible credentials** for CrewAI model access
 - **Python `unittest`** for automated tests
 - **SQLite** for local account storage
+- **Docker** for building the application image
+- **Kubernetes / Kind** for local cluster infrastructure and deployment
+- **GitHub Actions** on a self-hosted macOS runner for CI/CD
 
 ## Project Structure
 
@@ -103,7 +155,6 @@ src/news_agent/
   crew.py                 # Defines the two-agent sequential CrewAI workflow
   main.py                 # CLI entry point and report post-processing
   ui.py                   # Local web interface and HTTP routes
-  storage.py              # Briefing archive and JSON index
   config/
     agents.yaml           # Agent roles, goals, and backstories
     tasks.yaml            # Research and reporting instructions
@@ -114,8 +165,13 @@ tests/
   test_report_postprocessing.py
   test_mermaid_formatting.py
   test_accounts.py
+  test_briefing_storage.py
 Dockerfile
+.dockerignore
 k8s/
+  kind-config.yaml
+  base.yaml
+  deployment.yaml
 .github/workflows/local-kubernetes.yml
 ```
 
@@ -135,8 +191,8 @@ pip install uv
 ### 2. Install
 
 ```bash
-git clone <repository-url>
-cd news_agent
+git clone https://github.com/durgasai/learningrepo.git
+cd learningrepo
 uv sync
 ```
 
@@ -156,7 +212,7 @@ At least one LLM provider credential must be available for CrewAI to run. Web se
 
 ## Deploy to a Local Kubernetes Cluster
 
-The project includes a Kind cluster configuration, Kubernetes deployment manifests, a container image, and a GitHub Actions workflow. The workflow runs on a **self-hosted runner on your Mac** because GitHub-hosted runners cannot access a cluster running on your local machine.
+The workflow provisions the local Kind cluster and deploys the app. Docker Desktop, Kind, kubectl, and a registered self-hosted runner must already be installed on the Mac.
 
 ### One-time local setup
 
@@ -168,7 +224,7 @@ The project includes a Kind cluster configuration, Kubernetes deployment manifes
    ```
 
 3. In the repository on GitHub, open **Settings → Actions → Runners → New self-hosted runner**, follow the macOS instructions, and leave the runner online. Ensure the runner has the `self-hosted` and `macOS` labels.
-4. In **Settings → Secrets and variables → Actions**, add:
+4. In **Settings → Secrets and variables → Actions → New repository secret**, add:
    - `OPENAI_API_KEY` (required)
    - `TAVILY_API_KEY` (optional)
    - `SERPER_API_KEY` (optional)
@@ -177,7 +233,7 @@ Only use a self-hosted runner with workflows from a repository you trust; a work
 
 ### Deploy
 
-Push to `main`, or go to **Actions → Deploy to local Kind cluster → Run workflow**. The workflow runs the unit tests, creates a Kind cluster if one does not exist, builds and loads the application image, creates the local persistent volume and Kubernetes secret, deploys the app, and waits for the rollout.
+Push to `main`, or go to **Actions → Deploy to local Kind cluster → Run workflow**. The workflow runs the unit tests, creates the Kind cluster if one does not exist, builds and loads the application image, creates/updates the persistent volume and Kubernetes Secret, deploys the app, and waits for the rollout.
 
 Open <http://localhost:8080>. The SQLite account database, saved briefing archive, and latest report are stored on a Kubernetes persistent volume under `/app/persist`.
 
@@ -187,6 +243,12 @@ Useful local commands:
 kubectl get pods,services,persistentvolumeclaims -n news-agent
 kubectl logs -f deployment/news-agent -n news-agent
 kubectl config use-context kind-news-agent
+```
+
+To confirm the application responds:
+
+```bash
+curl -I http://localhost:8080/login
 ```
 
 The PVC survives pod restarts and redeployments, but deleting the Kind cluster also deletes its local persistent volume and data. Back up the data before removing the cluster.
