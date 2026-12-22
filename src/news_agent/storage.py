@@ -35,12 +35,18 @@ def _safe_briefing_id() -> str:
     return f"{ts}-{secrets.token_hex(4)}"
 
 
+def _safe_username(username: str) -> str:
+    value = re.sub(r"[^A-Za-z0-9_-]", "_", (username or "").strip())
+    return value[:32].lower() or "local"
+
+
 def save_briefing(
     notes_text: str,
     topic: str,
     country: str = "Global",
     category: str = "Top Stories",
     archive_dir: str | Path = ARCHIVE_DIR,
+    username: str = "",
 ) -> dict:
     archive_path = _ensure_archive_dir(Path(archive_dir))
     index_file = archive_path / "index.json"
@@ -48,7 +54,13 @@ def save_briefing(
 
     briefing_id = _safe_briefing_id()
     filename = f"{briefing_id}.md"
-    file_path = archive_path / filename
+    owner = (username or "").strip()
+    if owner:
+        file_path = _ensure_archive_dir(
+            archive_path / "users" / _safe_username(owner)
+        ) / filename
+    else:
+        file_path = archive_path / filename
     file_path.write_text(notes_text or "", encoding="utf-8")
 
     entry = {
@@ -59,15 +71,27 @@ def save_briefing(
         "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "filename": filename,
     }
+    if owner:
+        entry["username"] = owner
     data["briefings"].insert(0, entry)
     _write_index(data, index_file)
     return entry
 
 
-def list_briefings(archive_dir: str | Path = ARCHIVE_DIR, limit: int | None = None) -> list[dict]:
+def list_briefings(
+    archive_dir: str | Path = ARCHIVE_DIR,
+    limit: int | None = None,
+    username: str = "",
+) -> list[dict]:
     archive_path = Path(archive_dir)
     data = _load_index(archive_path / "index.json")
     briefings = [b for b in data.get("briefings", []) if isinstance(b, dict) and b.get("id")]
+    if username:
+        owner = username.strip().lower()
+        briefings = [
+            b for b in briefings
+            if str(b.get("username", "")).strip().lower() == owner
+        ]
     if limit is not None:
         return briefings[: max(0, limit)]
     return briefings
@@ -76,7 +100,11 @@ def list_briefings(archive_dir: str | Path = ARCHIVE_DIR, limit: int | None = No
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
-def get_briefing(briefing_id: str, archive_dir: str | Path = ARCHIVE_DIR):
+def get_briefing(
+    briefing_id: str,
+    archive_dir: str | Path = ARCHIVE_DIR,
+    username: str = "",
+):
     if not briefing_id or not _ID_RE.fullmatch(briefing_id):
         return None, None
     archive_path = Path(archive_dir)
@@ -84,10 +112,18 @@ def get_briefing(briefing_id: str, archive_dir: str | Path = ARCHIVE_DIR):
     entry = next((b for b in data.get("briefings", []) if b.get("id") == briefing_id), None)
     if not entry:
         return None, None
+    if username:
+        owner = str(entry.get("username", "")).strip()
+        if not owner or owner.lower() != username.strip().lower():
+            return None, None
     filename = entry.get("filename") or f"{briefing_id}.md"
     if "/" in filename or "\\" in filename or not _ID_RE.fullmatch(Path(filename).stem):
         return None, None
-    file_path = archive_path / filename
+    owner = str(entry.get("username", "")).strip()
+    if owner:
+        file_path = archive_path / "users" / _safe_username(owner) / filename
+    else:
+        file_path = archive_path / filename
     if not file_path.exists():
         return entry, ""
     try:

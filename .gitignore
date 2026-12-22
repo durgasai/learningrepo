@@ -4,3 +4,6 @@ __pycache__/
 
 # Local generated briefing archives
 saved_briefings/
+
+# Local account database
+data/

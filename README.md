@@ -17,6 +17,8 @@ The project provides both a command-line interface and a local browser UI. Gener
 - Produces structured briefings with overview, key points, risks, examples, Mermaid diagram, summary, and sources
 - Renders Mermaid diagrams and Markdown in the browser
 - Archives every generated briefing locally with topic, country, category, and timestamp
+- Supports local account registration and login with SQLite
+- Keeps generated briefing history separate for each signed-in user
 - Includes unit tests for search-provider behavior and report formatting
 
 ## How It Works
@@ -52,7 +54,7 @@ notes.md + saved_briefings/index.json
 - Rendered Markdown preview and Mermaid diagram support
 - Download for the latest generated briefing
 - Local history for viewing or downloading previous reports
-- Simple demo login
+- Local account registration and login
 
 ### Research and Citations
 
@@ -86,11 +88,14 @@ Missing sections receive a fallback placeholder, and unquoted Mermaid node label
 - **Tavily, Serper, or DuckDuckGo** for web search
 - **OpenAI-compatible credentials** for CrewAI model access
 - **Python `unittest`** for automated tests
+- **SQLite** for local account storage
 
 ## Project Structure
 
 ```text
 src/news_agent/
+  accounts.py             # SQLite accounts and PBKDF2 password verification
+  storage.py              # Per-user briefing archive and JSON index
   crew.py                 # Defines the two-agent sequential CrewAI workflow
   main.py                 # CLI entry point and report post-processing
   ui.py                   # Local web interface and HTTP routes
@@ -104,6 +109,7 @@ tests/
   test_web_search_tool.py
   test_report_postprocessing.py
   test_mermaid_formatting.py
+  test_accounts.py
 ```
 
 ## Setup
@@ -151,12 +157,13 @@ PYTHONPATH=src .venv/bin/python -m news_agent.ui
 
 Open <http://127.0.0.1:8000>.
 
-Demo login:
-
-- **Username:** `admin`
-- **Password:** `password`
-
-The login is an in-memory demo gate with hardcoded local credentials. It is not production authentication.
+Create an account from the signup page, then use your username and password to log in.
+Accounts are stored in the local SQLite file `data/news_agent.db` (created automatically
+when the UI starts). The app stores each account's username, email, password salt, and
+password hash. Passwords are never stored as plaintext: they are hashed with a unique
+random salt using PBKDF2-HMAC-SHA256 (200,000 iterations). There are no separate
+database username/password credentials; SQLite accesses this local file directly.
+The `data/` directory is excluded from Git.
 
 You can also run the installed UI script:
 
@@ -187,6 +194,7 @@ The tests cover:
 - Missing required report sections
 - Mermaid label quoting
 - Outer Markdown fence cleanup
+- Account creation, duplicate usernames, password verification, and password storage
 
 ## Output
 
@@ -195,6 +203,7 @@ The project produces:
 - `notes.md`: the most recently generated briefing
 - `saved_briefings/*.md`: archived Markdown briefings
 - `saved_briefings/index.json`: metadata for saved reports
+- `data/news_agent.db`: local SQLite account database (Git-ignored; contains account details and password hashes)
 
 Mermaid rendering in the browser loads Mermaid.js from a CDN; an internet connection is required for diagram rendering.
 

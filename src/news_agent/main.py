@@ -119,7 +119,13 @@ def _postprocess_report(markdown):
 # Replace with inputs you want to test with, it will automatically
 # interpolate any tasks and agents information
 
-def generate_notes(topic: str, output_path: str | Path = "notes.md", country: str = "", category: str = "") -> Path:
+def generate_notes(
+    topic: str,
+    output_path: str | Path = "notes.md",
+    country: str = "",
+    category: str = "",
+    username: str = "",
+) -> Path:
     """
     Run the crew for a topic (optionally focused on a country and category), post-process the report, and write notes.md output.
     """
@@ -151,7 +157,13 @@ def generate_notes(topic: str, output_path: str | Path = "notes.md", country: st
         notes_path.write_text(processed, encoding="utf-8")
         if source_path.resolve() != notes_path.resolve():
             source_path.write_text(processed, encoding="utf-8")
-        save_briefing(processed, topic=topic, country=country, category=category)
+        save_briefing(
+            processed,
+            topic=topic,
+            country=country,
+            category=category,
+            username=username,
+        )
         return notes_path
     except Exception as e:
         raise Exception(f"An error occurred while running the crew: {e}") from e

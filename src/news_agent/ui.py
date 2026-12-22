@@ -7,16 +7,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from news_agent.accounts import authenticate, create_account, initialize_accounts_database
 from news_agent.main import generate_notes
 from news_agent.storage import get_briefing, list_briefings
 
 NOTES_PATH = Path("notes.md")
 
-# Demo/local-only credentials as requested. Not secure for production use.
-AUTH_USERNAME = "admin"
-AUTH_PASSWORD = "password"
 AUTH_COOKIE_NAME = "news_agent_session"
-_AUTH_SESSIONS = set()
+_AUTH_SESSIONS = {}
 _AUTH_LOCK = threading.Lock()
 
 _COUNTRY_FLAGS = [
@@ -264,8 +262,8 @@ def _country_options_html(selected_country: str = "") -> str:
     return "\n        ".join(options)
 
 
-def _history_panel_html(selected_id: str = "") -> str:
-    items = list_briefings(limit=25)
+def _history_panel_html(selected_id: str = "", username: str = "") -> str:
+    items = list_briefings(limit=25, username=username)
     if not items:
         return '<div class="panel history-panel"><h2>Saved briefings</h2><p class="empty">No saved briefings yet. Generate one to build your history.</p></div>'
     rows = []
@@ -290,8 +288,16 @@ def _history_panel_html(selected_id: str = "") -> str:
     )
 
 
-def _page(topic: str = "", country: str = "GLOBAL", category: str = "all", status: str = "", notes: str = "", error: str = "",
-          viewed_entry: dict | None = None) -> bytes:
+def _page(
+    topic: str = "",
+    country: str = "GLOBAL",
+    category: str = "all",
+    status: str = "",
+    notes: str = "",
+    error: str = "",
+    viewed_entry: dict | None = None,
+    username: str = "",
+) -> bytes:
     topic_escaped = html.escape(topic)
     country_options = _country_options_html(country)
     category_key = (category or "all").strip().lower()
@@ -323,7 +329,10 @@ def _page(topic: str = "", country: str = "GLOBAL", category: str = "all", statu
         if notes
         else ""
     )
-    history_html = _history_panel_html(selected_id=str(viewed_entry.get("id", "")) if viewed_entry else "")
+    history_html = _history_panel_html(
+        selected_id=str(viewed_entry.get("id", "")) if viewed_entry else "",
+        username=username,
+    )
     logo_svg = """
     <svg class="logo" width="44" height="44" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
       <defs>
@@ -377,6 +386,7 @@ def _page(topic: str = "", country: str = "GLOBAL", category: str = "all", statu
     .logo {{ flex: 0 0 auto; display: block; }}
     .brand h1 {{ margin: 0; font-size: 1.8rem; line-height: 1.1; }}
     .brand p {{ margin: 4px 0 0; }}
+    .logout-link {{ margin-left: auto; font-size: 14px; }}
     .tabs {{ display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 8px; }}
     .tab {{
       padding: 8px 14px;
@@ -461,6 +471,7 @@ def _page(topic: str = "", country: str = "GLOBAL", category: str = "all", statu
           <h1>News Agent</h1>
           <p class="hint">Global, web-search-backed, cited briefings saved to <code>notes.md</code>.</p>
         </div>
+        <a class="logout-link" href="/logout">Log out</a>
       </div>
       <p class="hint">Select a category, enter a topic, and choose a country to get local news or keep Global for worldwide coverage.</p>
       <div class="tabs" role="tablist" aria-label="News categories">
@@ -603,7 +614,85 @@ def _login_page(error: str = "", username: str = "") -> bytes:
     <input id="password" name="password" type="password" autocomplete="current-password" required />
     <button type="submit">Log in</button>
   </form>
-  <p class="note">Demo/local login configured for this UI.</p>
+  <p class="note">New to News Agent? <a href="/signup">Create a local account</a>.</p>
+  </div>
+</body>
+</html>"""
+  return body.encode("utf-8")
+
+
+def _signup_page(error: str = "", username: str = "", email: str = "") -> bytes:
+  error_html = f'<p class="error">{html.escape(error)}</p>' if error else ""
+  body = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Create Account - News Agent</title>
+  <style>
+  body {{
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(180deg, #eef4ff 0%, #f7fafc 45%, #eef2f7 100%);
+    color: #1f2328;
+  }}
+  .card {{
+    width: 100%;
+    max-width: 420px;
+    background: #fff;
+    border: 1px solid #d0d7de;
+    border-radius: 16px;
+    box-shadow: 0 12px 40px rgba(15,23,42,0.08);
+    padding: 28px;
+    margin: 24px;
+  }}
+  h1 {{ margin: 0 0 8px; }}
+  p {{ color: #555; }}
+  label {{ display: block; font-weight: 500; margin: 12px 0 6px; }}
+  input {{
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    font-size: 16px;
+    border: 1px solid #cfd8e3;
+    border-radius: 8px;
+  }}
+  button {{
+    margin-top: 18px;
+    width: 100%;
+    padding: 10px 16px;
+    font-size: 16px;
+    cursor: pointer;
+    border: none;
+    border-radius: 8px;
+    color: #fff;
+    background: linear-gradient(135deg, #2563eb, #0891b2);
+  }}
+  .error {{ color: #b00020; background: #fff5f5; padding: 10px 12px; border: 1px solid #f2caca; border-radius: 8px; }}
+  .note {{ font-size: 13px; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+  <h1>Create Account</h1>
+  <p>Registration is stored locally in this computer's SQLite database.</p>
+  {error_html}
+  <form method="post" action="/signup">
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" value="{html.escape(username)}" autocomplete="username" minlength="3" maxlength="32" required />
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" value="{html.escape(email)}" autocomplete="email" required />
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required />
+    <label for="confirm_password">Confirm password</label>
+    <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" minlength="8" required />
+    <button type="submit">Create account</button>
+  </form>
+  <p class="note"><a href="/login">Back to login</a></p>
   </div>
 </body>
 </html>"""
@@ -629,6 +718,13 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
         with _AUTH_LOCK:
             return token in _AUTH_SESSIONS
 
+    def _current_username(self):
+        token = self._parse_cookies().get(AUTH_COOKIE_NAME, "")
+        if not token:
+            return ""
+        with _AUTH_LOCK:
+            return _AUTH_SESSIONS.get(token, "")
+
     def _redirect(self, location, extra_headers=None):
         self.send_response(302)
         self.send_header("Location", location)
@@ -649,6 +745,21 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
             self._send_html(_login_page())
             return
 
+        if path == "/signup":
+            if self._is_authenticated():
+                self._redirect("/")
+                return
+            self._send_html(_signup_page())
+            return
+
+        if path == "/logout":
+            token = self._parse_cookies().get(AUTH_COOKIE_NAME, "")
+            if token:
+                with _AUTH_LOCK:
+                    _AUTH_SESSIONS.pop(token, None)
+            self._redirect("/login", extra_headers=[("Set-Cookie", f"{AUTH_COOKIE_NAME}=; HttpOnly; Path=/; Max-Age=0")])
+            return
+
         if not self._is_authenticated():
             self._redirect("/login")
             return
@@ -656,15 +767,29 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             category = (params.get("category", ["all"])[0] or "all").strip().lower()
             country = (params.get("country", ["GLOBAL"])[0] or "GLOBAL").strip().upper()
-            notes = NOTES_PATH.read_text(encoding="utf-8") if NOTES_PATH.exists() else ""
-            self._send_html(_page(category=category, country=country, notes=notes))
+            username = self._current_username()
+            items = list_briefings(limit=1, username=username)
+            notes = ""
+            if items:
+                _, notes = get_briefing(items[0]["id"], username=username)
+            self._send_html(
+                _page(
+                    category=category,
+                    country=country,
+                    notes=notes,
+                    username=username,
+                )
+            )
             return
 
         if path == "/notes.md":
-            if not NOTES_PATH.exists():
+            username = self._current_username()
+            items = list_briefings(limit=1, username=username)
+            if not items:
                 self.send_error(404, "notes.md not found")
                 return
-            data = NOTES_PATH.read_bytes()
+            _, notes = get_briefing(items[0]["id"], username=username)
+            data = (notes or "").encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/markdown; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -675,7 +800,8 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
 
         if path == "/history/view":
             bid = (params.get("id", [""])[0] or "").strip()
-            entry, notes = get_briefing(bid)
+            username = self._current_username()
+            entry, notes = get_briefing(bid, username=username)
             if not entry:
                 self.send_error(404, "Saved briefing not found")
                 return
@@ -706,13 +832,15 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
                     status=f'Showing saved briefing: "{topic}" ({cat_label}, {cval}).',
                     notes=notes or "",
                     viewed_entry=entry,
+                    username=username,
                 )
             )
             return
 
         if path == "/history/download":
             bid = (params.get("id", [""])[0] or "").strip()
-            entry, notes = get_briefing(bid)
+            username = self._current_username()
+            entry, notes = get_briefing(bid, username=username)
             if not entry:
                 self.send_error(404, "Saved briefing not found")
                 return
@@ -729,6 +857,27 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
         self.send_error(404, "Not found")
 
     def do_POST(self):
+        if self.path == "/signup":
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                length = 0
+            body = self.rfile.read(length).decode("utf-8", errors="replace")
+            params = parse_qs(body)
+            username = (params.get("username", [""])[0] or "").strip()
+            email = (params.get("email", [""])[0] or "").strip()
+            password = params.get("password", [""])[0] or ""
+            confirm_password = params.get("confirm_password", [""])[0] or ""
+            if password != confirm_password:
+                self._send_html(_signup_page(error="Passwords do not match.", username=username, email=email), status=400)
+                return
+            created, message = create_account(username, email, password)
+            if not created:
+                self._send_html(_signup_page(error=message, username=username, email=email), status=409 if "already" in message.lower() else 400)
+                return
+            self._redirect("/login")
+            return
+
         if self.path == "/login":
             try:
                 length = int(self.headers.get("Content-Length", "0") or "0")
@@ -738,10 +887,11 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
             params = parse_qs(body)
             username = (params.get("username", [""])[0] or "").strip()
             password = params.get("password", [""])[0] or ""
-            if secrets.compare_digest(username, AUTH_USERNAME) and secrets.compare_digest(password, AUTH_PASSWORD):
+            account = authenticate(username, password)
+            if account is not None:
                 token = secrets.token_urlsafe(32)
                 with _AUTH_LOCK:
-                    _AUTH_SESSIONS.add(token)
+                    _AUTH_SESSIONS[token] = str(account["username"])
                 cookie = f"{AUTH_COOKIE_NAME}={token}; HttpOnly; Path=/; SameSite=Lax"
                 self._redirect("/", extra_headers=[("Set-Cookie", cookie)])
                 return
@@ -770,14 +920,28 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
         category_label = _category_label(category)
 
         if not topic:
+            username = self._current_username()
             self._send_html(
-                _page(topic=topic, country=country_code, category=category, error="A topic is required."),
+                _page(
+                    topic=topic,
+                    country=country_code,
+                    category=category,
+                    error="A topic is required.",
+                    username=username,
+                ),
                 status=400,
             )
             return
 
         try:
-            generate_notes(topic, output_path=NOTES_PATH, country=country_label, category=category_label)
+            username = self._current_username()
+            generate_notes(
+                topic,
+                output_path=NOTES_PATH,
+                country=country_label,
+                category=category_label,
+                username=username,
+            )
             notes = NOTES_PATH.read_text(encoding="utf-8") if NOTES_PATH.exists() else ""
             self._send_html(
                 _page(
@@ -786,12 +950,21 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
                     category=category,
                     status=f'Briefing generated for "{topic}" in {category_label} ({country_label}) and saved to notes.md.',
                     notes=notes,
+                    username=username,
                 )
             )
         except Exception as e:
+            username = self._current_username()
             existing = NOTES_PATH.read_text(encoding="utf-8") if NOTES_PATH.exists() else ""
             self._send_html(
-                _page(topic=topic, country=country_code, category=category, notes=existing, error=str(e)),
+                _page(
+                    topic=topic,
+                    country=country_code,
+                    category=category,
+                    notes=existing,
+                    error=str(e),
+                    username=username,
+                ),
                 status=500,
             )
 
@@ -808,6 +981,7 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8000):
+    initialize_accounts_database()
     server = ThreadingHTTPServer((host, port), NewsAgentHandler)
     print(f"News Agent UI running at http://{host}:{port}")
     print("Press Ctrl+C to stop.")
