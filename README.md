@@ -13,6 +13,12 @@ The project includes a browser UI and CLI, per-user local accounts and briefing 
 
 Integrated existing AI and web-search tools into a Python news briefing application. Connected CrewAI’s sequential research and reporting workflow with Tavily, Serper, and DuckDuckGo, then built a local web interface, SQLite-backed accounts, per-user briefing history, and Markdown/Mermaid rendering. Containerized the application and deployed it to a local Kind cluster through a GitHub Actions workflow running on a self-hosted Mac runner. Added automated tests for account handling, search behavior, and report formatting. Developed with assistance from GitHub Copilot.
 
+## System Architecture
+
+This diagram shows how a request moves through the deployed application and how the app reaches its AI/search providers and persistent storage.
+
+![NewsAgent runtime architecture: browser, Kind service, application pod, CrewAI agents, providers, and persistent storage](./docs/images/news-agent-runtime.svg)
+
 ## Highlights
 
 - Runs sequential AI agents for research and report generation
@@ -53,23 +59,7 @@ notes.md + saved_briefings/index.json
 
 The delivery pipeline takes the application from local code changes to a running service:
 
-```text
-Python source + tests
-        |
-        v
-GitHub push to main / manual workflow dispatch
-        |
-        v
-Self-hosted GitHub Actions runner on the Mac
-  1. Install Python dependencies and run unit tests
-  2. Build the Docker image
-  3. Load the image into Kind
-  4. Apply Kubernetes resources and Actions secrets
-  5. Wait for the Deployment rollout
-        |
-        v
-Local Kind cluster -> Service -> http://localhost:8080
-```
+![GitHub Actions deployment pipeline: repository events run on the self-hosted Mac runner, which builds and deploys to the local Kind cluster](./docs/images/news-agent-delivery.svg)
 
 ### Application development
 
@@ -168,6 +158,9 @@ tests/
   test_briefing_storage.py
 Dockerfile
 .dockerignore
+docs/images/
+  news-agent-runtime.svg
+  news-agent-delivery.svg
 k8s/
   kind-config.yaml
   base.yaml
