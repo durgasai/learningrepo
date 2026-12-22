@@ -5,9 +5,10 @@ import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlparse
 
 from news_agent.main import generate_notes
+from news_agent.storage import get_briefing, list_briefings
 
 NOTES_PATH = Path("notes.md")
 
@@ -85,12 +86,21 @@ _COUNTRY_FLAGS = [
     ("ZM", "Zambia"), ("ZW", "Zimbabwe"),
 ]
 
-
-def _flag_emoji(code: str) -> str:
-    return "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in code.upper())
-
-
 _COUNTRY_BY_CODE = {code: name for code, name in _COUNTRY_FLAGS}
+
+_CATEGORIES = [
+    ("all", "Top Stories"),
+    ("business", "Business"),
+    ("sports", "Sports"),
+    ("crime", "Crime"),
+    ("technology", "Technology"),
+    ("politics", "Politics"),
+    ("entertainment", "Entertainment"),
+    ("health", "Health"),
+    ("science", "Science"),
+    ("world", "World"),
+]
+_CATEGORY_LABELS = {k: v for k, v in _CATEGORIES}
 
 
 def _country_label(code: str) -> str:
@@ -101,14 +111,22 @@ def _country_label(code: str) -> str:
     return f"{name} ({code})" if name else code
 
 
-def _flags_sidebar_html(side: str) -> str:
-    mid = (len(_COUNTRY_FLAGS) + 1) // 2
-    flags = _COUNTRY_FLAGS[:mid] if side == "left" else _COUNTRY_FLAGS[mid:]
-    items = "".join(
-        f'<span class="flag" title="{html.escape(name)}">{_flag_emoji(code)}</span>'
-        for code, name in flags
-    )
-    return f'<aside class="flags-rail flags-{side}" aria-label="World flags">{items}</aside>'
+def _category_label(category: str) -> str:
+    key = (category or "all").strip().lower()
+    return _CATEGORY_LABELS.get(key, "Top Stories") if key in _CATEGORY_LABELS else (category or "Top Stories").strip().title()
+
+
+def _category_tabs_html(selected_category: str = "all") -> str:
+    selected = (selected_category or "all").strip().lower()
+    if selected not in _CATEGORY_LABELS:
+        selected = "all"
+    tabs = []
+    for key, label in _CATEGORIES:
+        active = " active" if key == selected else ""
+        tabs.append(
+            f'<button type="button" class="tab{active}" data-category="{html.escape(key)}">{html.escape(label)}</button>'
+        )
+    return "\n        ".join(tabs)
 
 
 def _render_inline(text: str) -> str:
@@ -246,18 +264,66 @@ def _country_options_html(selected_country: str = "") -> str:
     return "\n        ".join(options)
 
 
-def _page(topic: str = "", country: str = "GLOBAL", status: str = "", notes: str = "", error: str = "") -> bytes:
+def _history_panel_html(selected_id: str = "") -> str:
+    items = list_briefings(limit=25)
+    if not items:
+        return '<div class="panel history-panel"><h2>Saved briefings</h2><p class="empty">No saved briefings yet. Generate one to build your history.</p></div>'
+    rows = []
+    for item in items:
+        bid = html.escape(str(item.get("id", "")))
+        topic = html.escape(str(item.get("topic", "(no topic)")))
+        country = html.escape(str(item.get("country", "Global")))
+        category = html.escape(str(item.get("category", "Top Stories")))
+        ts = html.escape(str(item.get("timestamp", "")))
+        selected = " selected" if item.get("id") == selected_id else ""
+        rows.append(
+            f'<li class="history-item{selected}">'
+            f'<div class="history-main"><a href="/history/view?id={bid}"><strong>{topic}</strong></a>'
+            f'<div class="history-meta">{category} &middot; {country} &middot; {ts}</div></div>'
+            f'<div class="history-actions"><a href="/history/download?id={bid}">Download</a></div>'
+            f'</li>'
+        )
+    return (
+        '<div class="panel history-panel"><h2>Saved briefings</h2>'
+        '<p class="hint">Previously generated briefings are saved locally and can be viewed or downloaded.</p>'
+        '<ul class="history-list">' + "".join(rows) + '</ul></div>'
+    )
+
+
+def _page(topic: str = "", country: str = "GLOBAL", category: str = "all", status: str = "", notes: str = "", error: str = "",
+          viewed_entry: dict | None = None) -> bytes:
     topic_escaped = html.escape(topic)
     country_options = _country_options_html(country)
+    category_key = (category or "all").strip().lower()
+    if category_key not in _CATEGORY_LABELS:
+        category_key = "all"
+    category_tabs = _category_tabs_html(category_key)
     status_html = f'<p class="status">{html.escape(status)}</p>' if status else ""
     error_html = f'<pre class="error">{html.escape(error)}</pre>' if error else ""
     notes_source = html.escape(notes) if notes else ""
     preview_html = _render_markdown(notes or "")
+    viewed_meta_html = ""
+    download_href = "/notes.md"
+    download_label = "Download notes.md"
+    if viewed_entry:
+        bid = html.escape(str(viewed_entry.get("id", "")))
+        vtopic = html.escape(str(viewed_entry.get("topic", "")))
+        vcountry = html.escape(str(viewed_entry.get("country", "Global")))
+        vcategory = html.escape(str(viewed_entry.get("category", "Top Stories")))
+        vts = html.escape(str(viewed_entry.get("timestamp", "")))
+        download_href = f"/history/download?id={bid}"
+        download_label = "Download this briefing"
+        viewed_meta_html = (
+            f'<div class="view-meta"><a href="/">&larr; Back to latest</a>'
+            f'<p><strong>Saved briefing:</strong> {vtopic}</p>'
+            f'<p class="hint">{vcategory} &middot; {vcountry} &middot; {vts}</p></div>'
+        )
     download_html = (
-        '<p><a href="/notes.md" download="notes.md">Download notes.md</a></p>'
+        f'<p><a href="{download_href}" download>Download: {html.escape(download_label)}</a></p>'
         if notes
         else ""
     )
+    history_html = _history_panel_html(selected_id=str(viewed_entry.get("id", "")) if viewed_entry else "")
     logo_svg = """
     <svg class="logo" width="44" height="44" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
       <defs>
@@ -276,8 +342,6 @@ def _page(topic: str = "", country: str = "GLOBAL", status: str = "", notes: str
       <line x1="45.2" y1="45.2" x2="49.5" y2="49.5" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
     </svg>
     """
-    left_flags = _flags_sidebar_html("left")
-    right_flags = _flags_sidebar_html("right")
     body = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -296,71 +360,43 @@ def _page(topic: str = "", country: str = "GLOBAL", status: str = "", notes: str
         linear-gradient(180deg, #eef4ff 0%, #f7fafc 45%, #eef2f7 100%);
       min-height: 100vh;
     }}
-    .page {{ padding: 36px 32px; box-sizing: border-box; }}
-    .layout {{
-      display: grid;
-      grid-template-columns: minmax(140px, 1fr) minmax(0, 980px) minmax(140px, 1fr);
-      gap: 28px;
-      align-items: start;
-      min-height: calc(100vh - 72px);
-    }}
-    .flags-rail {{
-      display: grid;
-      grid-template-columns: repeat(auto-fill, 34px);
-      grid-auto-rows: 34px;
-      gap: 12px;
-      justify-content: center;
-      align-content: start;
-      justify-items: center;
-      align-items: center;
-      padding: 24px 12px;
-      min-height: calc(100vh - 72px);
-      box-sizing: border-box;
-    }}
-    .flag {{
-      width: 34px;
-      height: 34px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 24px;
-      line-height: 1;
-      text-align: center;
-      cursor: default;
-      filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.12));
-    }}
+    .page {{ padding: 36px 24px; box-sizing: border-box; }}
     .container {{
+      max-width: 980px;
       width: 100%;
       margin: 0 auto;
-      background: rgba(255, 255, 255, 0.9);
+      background: rgba(255, 255, 255, 0.92);
       backdrop-filter: blur(4px);
       border: 1px solid rgba(208, 215, 222, 0.8);
       border-radius: 16px;
       box-shadow: 0 12px 40px rgba(15, 23, 42, 0.08);
       padding: 24px;
-    }}
-    @media (max-width: 1100px) {{
-      .page {{ padding: 24px 18px; }}
-      .layout {{ grid-template-columns: 1fr; gap: 18px; min-height: auto; }}
-      .flags-rail {{
-        min-height: auto;
-        grid-template-columns: repeat(auto-fill, 30px);
-        grid-auto-rows: 30px;
-        gap: 10px;
-        justify-content: center;
-        align-content: start;
-        padding: 12px 8px;
-      }}
-      .flags-left {{ order: 1; }}
-      .container {{ order: 2; }}
-      .flags-right {{ order: 3; }}
-      .flag {{ width: 30px; height: 30px; font-size: 20px; }}
+      box-sizing: border-box;
     }}
     .header {{ display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }}
     .logo {{ flex: 0 0 auto; display: block; }}
     .brand h1 {{ margin: 0; font-size: 1.8rem; line-height: 1.1; }}
     .brand p {{ margin: 4px 0 0; }}
-    .channels-section {{ margin: 18px 0 8px; }}
+    .tabs {{ display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 8px; }}
+    .tab {{
+      padding: 8px 14px;
+      font-size: 14px;
+      font-weight: 500;
+      border-radius: 999px;
+      border: 1px solid #cfd8e3;
+      background: #fff;
+      color: #334155;
+      cursor: pointer;
+      box-shadow: none;
+    }}
+    .tab:hover {{ background: #f8fafc; border-color: #94a3b8; }}
+    .tab.active {{
+      color: #fff;
+      border-color: transparent;
+      background: linear-gradient(135deg, #2563eb, #0891b2);
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
+    }}
+    .channels-section {{ margin: 12px 0 8px; }}
     .channels-title {{ font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #475569; margin-bottom: 8px; }}
     .channels-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }}
     .channel-card {{ border-radius: 12px; overflow: hidden; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); transition: transform 0.15s ease, box-shadow 0.15s ease; }}
@@ -369,7 +405,7 @@ def _page(topic: str = "", country: str = "GLOBAL", status: str = "", notes: str
     form {{ display: flex; gap: 8px; margin: 16px 0; flex-wrap: wrap; }}
     input[type=text] {{ flex: 1; min-width: 260px; padding: 10px 12px; font-size: 16px; border: 1px solid #cfd8e3; border-radius: 8px; background: #fff; }}
     select {{ min-width: 240px; padding: 10px 12px; font-size: 16px; border: 1px solid #cfd8e3; border-radius: 8px; background: #fff; }}
-    button {{
+    button.submit-btn {{
       padding: 10px 16px;
       font-size: 16px;
       cursor: pointer;
@@ -379,7 +415,7 @@ def _page(topic: str = "", country: str = "GLOBAL", status: str = "", notes: str
       background: linear-gradient(135deg, #2563eb, #0891b2);
       box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
     }}
-    button:disabled {{ opacity: 0.7; cursor: default; }}
+    button.submit-btn:disabled {{ opacity: 0.7; cursor: default; }}
     .status {{ color: #0a7a43; background: #ecfdf3; border: 1px solid #b7ebc6; padding: 10px 12px; border-radius: 8px; }}
     .error {{ color: #b00020; background: #fff5f5; padding: 12px; border: 1px solid #f2caca; border-radius: 8px; white-space: pre-wrap; }}
     .hint {{ color: #555; font-size: 14px; }}
@@ -398,16 +434,27 @@ def _page(topic: str = "", country: str = "GLOBAL", status: str = "", notes: str
     .preview .mermaid-source > pre {{ margin-top: 8px; }}
     .preview a {{ color: #0969da; }}
     .empty {{ color: #666; font-style: italic; }}
+    .history-panel h2 {{ margin-top: 0; }}
+    .history-list {{ list-style: none; margin: 8px 0 0; padding: 0; }}
+    .history-item {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 10px 0; border-top: 1px solid #e5e7eb; }}
+    .history-item:first-child {{ border-top: none; }}
+    .history-item.selected {{ background: #f8fafc; margin: 0 -8px; padding: 10px 8px; border-radius: 8px; }}
+    .history-meta {{ font-size: 13px; color: #64748b; margin-top: 2px; }}
+    .history-actions a {{ font-size: 14px; white-space: nowrap; }}
+    .view-meta {{ margin: 8px 0 12px; }}
     details {{ margin: 16px 0; }}
     summary {{ cursor: pointer; font-weight: 500; }}
     textarea {{ width: 100%; min-height: 320px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; padding: 12px; box-sizing: border-box; border: 1px solid #d0d7de; border-radius: 8px; background: #fff; }}
+    @media (max-width: 700px) {{
+      .page {{ padding: 20px 12px; }}
+      .container {{ padding: 16px; }}
+      select {{ min-width: 100%; }}
+    }}
   </style>
 </head>
 <body>
   <div class="page">
-    <div class="layout">
-      {left_flags}
-      <div class="container">
+    <div class="container">
       <div class="header">
         {logo_svg}
         <div class="brand">
@@ -415,91 +462,60 @@ def _page(topic: str = "", country: str = "GLOBAL", status: str = "", notes: str
           <p class="hint">Global, web-search-backed, cited briefings saved to <code>notes.md</code>.</p>
         </div>
       </div>
-      <p class="hint">A world news platform view: enter a topic and select a country to get local news, or choose Global for worldwide coverage.</p>
-      <div class="channels-section" aria-label="News channels">
-        <div class="channels-title">Channels</div>
-        <div class="channels-grid">
-          <div class="channel-card">
-            <svg class="channel-logo" viewBox="0 0 120 48" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Global Wire">
-              <defs><linearGradient id="cw1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0ea5e9"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs>
-              <rect x="1" y="1" width="118" height="46" rx="10" fill="#0b1220"/>
-              <circle cx="24" cy="24" r="12" fill="none" stroke="url(#cw1)" stroke-width="3"/>
-              <ellipse cx="24" cy="24" rx="5" ry="12" fill="none" stroke="url(#cw1)" stroke-width="2"/>
-              <line x1="12" y1="24" x2="36" y2="24" stroke="url(#cw1)" stroke-width="2"/>
-              <text x="42" y="22" fill="#ffffff" font-size="11" font-weight="700" font-family="-apple-system,Segoe UI,sans-serif">GLOBAL</text>
-              <text x="42" y="34" fill="#7dd3fc" font-size="10" font-weight="600" font-family="-apple-system,Segoe UI,sans-serif">WIRE</text>
-            </svg>
-          </div>
-          <div class="channel-card">
-            <svg class="channel-logo" viewBox="0 0 120 48" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tech Pulse">
-              <defs><linearGradient id="cw2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#22c55e"/><stop offset="100%" stop-color="#06b6d4"/></linearGradient></defs>
-              <rect x="1" y="1" width="118" height="46" rx="10" fill="#071b17"/>
-              <polyline points="14,30 22,30 27,18 33,34 38,24 44,24" fill="none" stroke="url(#cw2)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-              <text x="50" y="22" fill="#ffffff" font-size="11" font-weight="700" font-family="-apple-system,Segoe UI,sans-serif">TECH</text>
-              <text x="50" y="34" fill="#86efac" font-size="10" font-weight="600" font-family="-apple-system,Segoe UI,sans-serif">PULSE</text>
-            </svg>
-          </div>
-          <div class="channel-card">
-            <svg class="channel-logo" viewBox="0 0 120 48" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Market Desk">
-              <defs><linearGradient id="cw3" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#ef4444"/></linearGradient></defs>
-              <rect x="1" y="1" width="118" height="46" rx="10" fill="#1c1408"/>
-              <rect x="14" y="28" width="6" height="8" rx="1.5" fill="#fbbf24"/>
-              <rect x="22" y="23" width="6" height="13" rx="1.5" fill="#fb923c"/>
-              <rect x="30" y="17" width="6" height="19" rx="1.5" fill="#f87171"/>
-              <path d="M14 20 L23 16 L31 12 L38 14" fill="none" stroke="url(#cw3)" stroke-width="2.5" stroke-linecap="round"/>
-              <text x="46" y="22" fill="#ffffff" font-size="11" font-weight="700" font-family="-apple-system,Segoe UI,sans-serif">MARKET</text>
-              <text x="46" y="34" fill="#fcd34d" font-size="10" font-weight="600" font-family="-apple-system,Segoe UI,sans-serif">DESK</text>
-            </svg>
-          </div>
-          <div class="channel-card">
-            <svg class="channel-logo" viewBox="0 0 120 48" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Civic Lens">
-              <defs><linearGradient id="cw4" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#a78bfa"/><stop offset="100%" stop-color="#6366f1"/></linearGradient></defs>
-              <rect x="1" y="1" width="118" height="46" rx="10" fill="#15132b"/>
-              <path d="M24 13 L34 17 V24 C34 30 29.5 34 24 36 C18.5 34 14 30 14 24 V17 Z" fill="none" stroke="url(#cw4)" stroke-width="2.5"/>
-              <path d="M20 24 L23 27 L29 21" fill="none" stroke="#c4b5fd" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-              <text x="42" y="22" fill="#ffffff" font-size="11" font-weight="700" font-family="-apple-system,Segoe UI,sans-serif">CIVIC</text>
-              <text x="42" y="34" fill="#c4b5fd" font-size="10" font-weight="600" font-family="-apple-system,Segoe UI,sans-serif">LENS</text>
-            </svg>
-          </div>
-          <div class="channel-card">
-            <svg class="channel-logo" viewBox="0 0 120 48" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Science Now">
-              <defs><linearGradient id="cw5" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#14b8a6"/><stop offset="100%" stop-color="#3b82f6"/></linearGradient></defs>
-              <rect x="1" y="1" width="118" height="46" rx="10" fill="#071a1f"/>
-              <ellipse cx="24" cy="24" rx="13" ry="5.5" fill="none" stroke="url(#cw5)" stroke-width="2"/>
-              <ellipse cx="24" cy="24" rx="13" ry="5.5" transform="rotate(60 24 24)" fill="none" stroke="url(#cw5)" stroke-width="2"/>
-              <ellipse cx="24" cy="24" rx="13" ry="5.5" transform="rotate(120 24 24)" fill="none" stroke="url(#cw5)" stroke-width="2"/>
-              <circle cx="24" cy="24" r="2.5" fill="#5eead4"/>
-              <text x="44" y="22" fill="#ffffff" font-size="11" font-weight="700" font-family="-apple-system,Segoe UI,sans-serif">SCIENCE</text>
-              <text x="44" y="34" fill="#99f6e4" font-size="10" font-weight="600" font-family="-apple-system,Segoe UI,sans-serif">NOW</text>
-            </svg>
-          </div>
-        </div>
+      <p class="hint">Select a category, enter a topic, and choose a country to get local news or keep Global for worldwide coverage.</p>
+      <div class="tabs" role="tablist" aria-label="News categories">
+        {category_tabs}
       </div>
       <form method="post" action="/generate">
-        <input type="text" name="topic" placeholder="e.g. AI agents in enterprise software" value="{topic_escaped}" required />
+        <input type="hidden" name="category" id="category-input" value="{html.escape(category_key)}" />
+        <input type="text" name="topic" id="topic-input" placeholder="e.g. latest business news, market trends" value="{topic_escaped}" required />
         <select name="country" aria-label="Country">
           {country_options}
         </select>
-        <button type="submit">Generate briefing</button>
+        <button type="submit" class="submit-btn">Generate briefing</button>
       </form>
       {status_html}
       {error_html}
+      {history_html}
       {download_html}
+      {viewed_meta_html}
       <h2>Briefing preview</h2>
       <div class="panel preview">{preview_html}</div>
       <details>
-        <summary>Raw notes.md</summary>
-        <textarea readonly placeholder="Generated notes.md will appear here...">{notes_source}</textarea>
+        <summary>Raw markdown</summary>
+        <textarea readonly placeholder="Generated markdown will appear here...">{notes_source}</textarea>
       </details>
-      </div>
-      {right_flags}
     </div>
   </div>
   <script>
-    const form = document.querySelector('form');
+    const form = document.querySelector('form[action="/generate"]');
+    const categoryInput = document.getElementById('category-input');
+    const topicInput = document.getElementById('topic-input');
+    const tabs = document.querySelectorAll('.tab[data-category]');
+    const placeholders = {{
+      all: 'e.g. top headlines today',
+      business: 'e.g. markets, companies, economy updates',
+      sports: 'e.g. match results, leagues, tournaments',
+      crime: 'e.g. investigations, public safety updates',
+      technology: 'e.g. AI, startups, gadgets, cybersecurity',
+      politics: 'e.g. elections, policy, government updates',
+      entertainment: 'e.g. movies, music, celebrities',
+      health: 'e.g. public health, medicine, wellness',
+      science: 'e.g. research, space, climate discoveries',
+      world: 'e.g. international affairs, global developments'
+    }};
+    function setActiveCategory(cat) {{
+      tabs.forEach(t => t.classList.toggle('active', t.dataset.category === cat));
+      if (categoryInput) categoryInput.value = cat;
+      if (topicInput) topicInput.placeholder = placeholders[cat] || placeholders.all;
+    }}
+    tabs.forEach(tab => {{
+      tab.addEventListener('click', () => setActiveCategory(tab.dataset.category || 'all'));
+    }});
+    setActiveCategory((categoryInput && categoryInput.value) || 'all');
     if (form) {{
       form.addEventListener('submit', () => {{
-        const btn = form.querySelector('button');
+        const btn = form.querySelector('button.submit-btn');
         if (btn) {{ btn.disabled = true; btn.textContent = 'Generating...'; }}
       }});
     }}
@@ -622,7 +638,11 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path == "/login":
+        parsed = urlparse(self.path)
+        path = parsed.path
+        params = parse_qs(parsed.query)
+
+        if path == "/login":
             if self._is_authenticated():
                 self._redirect("/")
                 return
@@ -633,11 +653,14 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
             self._redirect("/login")
             return
 
-        if self.path in ("/", "/index.html"):
+        if path in ("/", "/index.html"):
+            category = (params.get("category", ["all"])[0] or "all").strip().lower()
+            country = (params.get("country", ["GLOBAL"])[0] or "GLOBAL").strip().upper()
             notes = NOTES_PATH.read_text(encoding="utf-8") if NOTES_PATH.exists() else ""
-            self._send_html(_page(notes=notes))
+            self._send_html(_page(category=category, country=country, notes=notes))
             return
-        if self.path == "/notes.md":
+
+        if path == "/notes.md":
             if not NOTES_PATH.exists():
                 self.send_error(404, "notes.md not found")
                 return
@@ -649,6 +672,60 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+
+        if path == "/history/view":
+            bid = (params.get("id", [""])[0] or "").strip()
+            entry, notes = get_briefing(bid)
+            if not entry:
+                self.send_error(404, "Saved briefing not found")
+                return
+            topic = str(entry.get("topic", ""))
+            country = "GLOBAL"
+            # Try to map stored country label back to code for dropdown when possible
+            cval = str(entry.get("country", "Global"))
+            if cval.upper() == "GLOBAL" or cval == "Global":
+                country = "GLOBAL"
+            else:
+                # label may be "Name (CC)" or code
+                m = re.search(r"\(([A-Z]{2})\)\s*$", cval)
+                if m:
+                    country = m.group(1)
+                elif cval in _COUNTRY_BY_CODE:
+                    country = cval
+            cat_label = str(entry.get("category", "Top Stories"))
+            cat_key = "all"
+            for k, v in _CATEGORIES:
+                if v.lower() == cat_label.lower() or k == cat_label.lower():
+                    cat_key = k
+                    break
+            self._send_html(
+                _page(
+                    topic=topic,
+                    country=country,
+                    category=cat_key,
+                    status=f'Showing saved briefing: "{topic}" ({cat_label}, {cval}).',
+                    notes=notes or "",
+                    viewed_entry=entry,
+                )
+            )
+            return
+
+        if path == "/history/download":
+            bid = (params.get("id", [""])[0] or "").strip()
+            entry, notes = get_briefing(bid)
+            if not entry:
+                self.send_error(404, "Saved briefing not found")
+                return
+            data = (notes or "").encode("utf-8")
+            filename = f"{(entry.get('id') or 'briefing')}.md"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         self.send_error(404, "Not found")
 
     def do_POST(self):
@@ -687,25 +764,36 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
         topic = (params.get("topic", [""])[0] or "").strip()
         country_code = (params.get("country", ["GLOBAL"])[0] or "GLOBAL").strip().upper()
         country_label = _country_label(country_code)
+        category = (params.get("category", ["all"])[0] or "all").strip().lower()
+        if category not in _CATEGORY_LABELS:
+            category = "all"
+        category_label = _category_label(category)
 
         if not topic:
-            self._send_html(_page(topic=topic, country=country_code, error="A topic is required."), status=400)
+            self._send_html(
+                _page(topic=topic, country=country_code, category=category, error="A topic is required."),
+                status=400,
+            )
             return
 
         try:
-            generate_notes(topic, output_path=NOTES_PATH, country=country_label)
+            generate_notes(topic, output_path=NOTES_PATH, country=country_label, category=category_label)
             notes = NOTES_PATH.read_text(encoding="utf-8") if NOTES_PATH.exists() else ""
             self._send_html(
                 _page(
                     topic=topic,
                     country=country_code,
-                    status=f'Briefing generated for "{topic}" ({country_label}) and saved to notes.md.',
+                    category=category,
+                    status=f'Briefing generated for "{topic}" in {category_label} ({country_label}) and saved to notes.md.',
                     notes=notes,
                 )
             )
         except Exception as e:
             existing = NOTES_PATH.read_text(encoding="utf-8") if NOTES_PATH.exists() else ""
-            self._send_html(_page(topic=topic, country=country_code, notes=existing, error=str(e)), status=500)
+            self._send_html(
+                _page(topic=topic, country=country_code, category=category, notes=existing, error=str(e)),
+                status=500,
+            )
 
     def log_message(self, format, *args):
         # Keep UI output concise; uncomment for request logs.

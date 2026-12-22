@@ -1,87 +1,214 @@
-# NewsAgent Crew
+# NewsAgent
 
-Welcome to the NewsAgent Crew project, powered by [crewAI](https://crewai.com). This template is designed to help you set up a multi-agent AI system with ease, leveraging the powerful and flexible framework provided by crewAI. Our goal is to enable your agents to collaborate effectively on complex tasks, maximizing their collective intelligence and capabilities.
+An AI-powered news research application that uses a multi-agent CrewAI workflow to find recent information, compare sources, and generate structured, cited Markdown briefings for a selected topic, category, and country.
 
-## Installation
+The project provides both a command-line interface and a local browser UI. Generated reports are saved as Markdown and retained in a browsable local briefing archive.
 
-Ensure you have Python >=3.10 <3.14 installed on your system. This project uses [UV](https://docs.astral.sh/uv/) for dependency management and package handling, offering a seamless setup and execution experience.
+**Project status:** Completed learning/project prototype  
+**Primary language:** Python  
+**AI framework:** CrewAI  
+**Interface:** Local web UI and CLI
 
-First, if you haven't already, install uv:
+## Highlights
+
+- Runs sequential AI agents for research and report generation
+- Searches the web through Tavily, Serper, or DuckDuckGo fallback
+- Supports 10 news categories and country-specific research
+- Produces structured briefings with overview, key points, risks, examples, Mermaid diagram, summary, and sources
+- Renders Mermaid diagrams and Markdown in the browser
+- Archives every generated briefing locally with topic, country, category, and timestamp
+- Includes unit tests for search-provider behavior and report formatting
+
+## How It Works
+
+1. A user enters a topic, category, and country through the CLI or browser UI.
+2. The **Researcher** agent uses `web_search` to collect recent sources and supporting evidence.
+3. The **Reporting Analyst** agent converts the findings into a concise Markdown briefing.
+4. The report is post-processed to ensure required sections exist and Mermaid labels use valid quoting.
+5. The final report is written to `notes.md` and archived in `saved_briefings/`.
+
+```text
+User input
+   |
+   v
+Research Agent + Web Search
+   |
+   v
+Reporting Analyst
+   |
+   v
+Post-processing
+   |
+   v
+notes.md + saved_briefings/index.json
+```
+
+## Features
+
+### Web Interface
+
+- Category tabs for Top Stories, Business, Sports, Crime, Technology, Politics, Entertainment, Health, Science, and World
+- Country selection with a global fallback
+- Rendered Markdown preview and Mermaid diagram support
+- Download for the latest generated briefing
+- Local history for viewing or downloading previous reports
+- Simple demo login
+
+### Research and Citations
+
+- Uses Tavily when `TAVILY_API_KEY` is available
+- Falls back to Serper when `SERPER_API_KEY` is available
+- Uses DuckDuckGo HTML search when no API key is configured
+- Formats numbered results with titles, URLs, source, date, and snippets
+- Adds a post-processing warning when the report contains no detected source links
+
+### Report Formatting
+
+The generated briefing is normalized into:
+
+- `## Overview`
+- `## Pictorial representation`
+- `## Key points`
+- `## Examples`
+- `## Risks and open questions`
+- `## Summary`
+- `## Sources`
+
+Missing sections receive a fallback placeholder, and unquoted Mermaid node labels are corrected before the report is shown or saved.
+
+## Tech Stack
+
+- **Python 3.10-3.12**
+- **CrewAI 1.9.3** for multi-agent orchestration
+- **Pydantic** for search-tool input validation
+- **Standard-library HTTP server** for the browser UI
+- **HTML, CSS, JavaScript, and Mermaid.js** for the frontend
+- **Tavily, Serper, or DuckDuckGo** for web search
+- **OpenAI-compatible credentials** for CrewAI model access
+- **Python `unittest`** for automated tests
+
+## Project Structure
+
+```text
+src/news_agent/
+  crew.py                 # Defines the two-agent sequential CrewAI workflow
+  main.py                 # CLI entry point and report post-processing
+  ui.py                   # Local web interface and HTTP routes
+  storage.py              # Briefing archive and JSON index
+  config/
+    agents.yaml           # Agent roles, goals, and backstories
+    tasks.yaml            # Research and reporting instructions
+  tools/
+    web_search_tool.py    # Tavily, Serper, and DuckDuckGo search providers
+tests/
+  test_web_search_tool.py
+  test_report_postprocessing.py
+  test_mermaid_formatting.py
+```
+
+## Setup
+
+### 1. Requirements
+
+- Python 3.10 or newer, but less than 3.14
+- [UV](https://docs.astral.sh/uv/) for dependency management
+
+Install UV:
 
 ```bash
 pip install uv
 ```
 
-Next, navigate to your project directory and install the dependencies:
-
-(Optional) Lock the dependencies and install them by using the CLI command:
-```bash
-crewai install
-```
-### Customizing
-
-**Add your `OPENAI_API_KEY` into the `.env` file**
-
-- Modify `src/news_agent/config/agents.yaml` to define your agents
-- Modify `src/news_agent/config/tasks.yaml` to define your tasks
-- Modify `src/news_agent/crew.py` to add your own logic, tools and specific args
-- Modify `src/news_agent/main.py` to add custom inputs for your agents and tasks
-
-## Running the Project
-
-### CLI
-
-To kickstart your crew of AI agents and begin task execution, run this from the root folder of your project:
+### 2. Install
 
 ```bash
-$ UV_NO_EDITABLE=1 crewai run
+git clone <repository-url>
+cd news_agent
+uv sync
 ```
 
-On this macOS setup, `UV_NO_EDITABLE=1` avoids an import failure caused by
-Python ignoring the editable-install path file.
+### 3. Configure environment variables
 
-When prompted, enter a topic to research. The report is saved to `notes.md`.
+Create or update `.env` in the project root.
 
-### Web UI
+```dotenv
+OPENAI_API_KEY=your_openai_api_key
 
-To run the local web interface (topic form + generated `notes.md` output view/download):
+# Optional: used in this priority order
+TAVILY_API_KEY=your_tavily_api_key
+SERPER_API_KEY=your_serper_api_key
+```
+
+At least one LLM provider credential must be available for CrewAI to run. Web search API keys are optional; if neither search key is set, the application uses DuckDuckGo fallback.
+
+## Running the Application
+
+### Browser UI
 
 ```bash
-$ PYTHONPATH=src .venv/bin/python -m news_agent.ui
+PYTHONPATH=src .venv/bin/python -m news_agent.ui
 ```
 
-Then open [http://127.0.0.1:8000](http://127.0.0.1:8000). You will be prompted to log in first (demo/local credentials: username `admin`, password `password`).
+Open <http://127.0.0.1:8000>.
 
-After login, enter a topic, select a country (or keep **Global** for worldwide coverage), and generate a briefing. The UI runs the crew, saves the post-processed report to `notes.md`, shows a rendered Markdown preview with client-side Mermaid diagram rendering (plus Mermaid/raw `notes.md` source), and provides a `notes.md` download link. When a specific country is selected, research/search and the briefing focus on local news and impact for that country. Diagram rendering loads Mermaid.js from a CDN in the browser.
+Demo login:
 
-> Note: the login is a simple in-memory demo gate with hardcoded credentials for local use only; it is not production-grade security.
+- **Username:** `admin`
+- **Password:** `password`
 
-You can also use the console script `news_agent_ui` if project scripts are installed in your environment.
+The login is an in-memory demo gate with hardcoded local credentials. It is not production authentication.
 
-The researcher uses a web search tool to gather recent findings and citations, then the reporting analyst produces a concise, decision-useful Markdown briefing with: an overview (why it matters now), a Mermaid diagram, five to six key points (with impact and inline source attribution), examples, risks/open questions, a short summary, and a sources section with links.
+You can also run the installed UI script:
 
-After generation, the app post-processes `notes.md` to quote Mermaid labels (so punctuation such as parentheses doesn't break rendering) and to normalize required sections/citation placeholders for a more consistent, useful report.
+```bash
+news_agent_ui
+```
 
-For best results, set a search API key in your environment (optional):
-- `TAVILY_API_KEY` (preferred if available)
-- `SERPER_API_KEY`
+### Command Line
 
-If neither is set, the agent falls back to DuckDuckGo HTML search results.
+```bash
+UV_NO_EDITABLE=1 crewai run
+```
 
-The topic and output format are defined in `src/news_agent/config/tasks.yaml`. Also `knowledge/user_preference.txt` and existing `notes.md` are sample/data files; I shouldn't modify them except if necessary - user tagged notes.md but didn't ask to regenerate it. No.
+Enter a topic when prompted. The report will be written to `notes.md`.
 
-I should add unit tests for the new web search tool to verify citation-friendly formatting and provider behavior/mocking. This keeps change validated without needing LLM/network in general. I can create `tests/test_web_search_tool.py` and mock `urllib.request.urlopen` and env vars. I'll inspect how to structure tests consistent with existing unittest style. Let us write tests.
+## Testing
 
-## Understanding Your Crew
+Run the unit test suite:
 
-The news_agent Crew is composed of multiple AI agents, each with unique roles, goals, and tools. These agents collaborate on a series of tasks, defined in `config/tasks.yaml`, leveraging their collective skills to achieve complex objectives. The `config/agents.yaml` file outlines the capabilities and configurations of each agent in your crew.
+```bash
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
+```
 
-## Support
+The tests cover:
 
-For support, questions, or feedback regarding the NewsAgent Crew or crewAI.
-- Visit our [documentation](https://docs.crewai.com)
-- Reach out to us through our [GitHub repository](https://github.com/joaomdmoura/crewai)
-- [Join our Discord](https://discord.com/invite/X4JWnZnxPb)
-- [Chat with our docs](https://chatg.pt/DWjSBZn)
+- Search-result formatting and source attribution
+- DuckDuckGo fallback parsing
+- Missing required report sections
+- Mermaid label quoting
+- Outer Markdown fence cleanup
 
-Let's create wonders together with the power and simplicity of crewAI.
+## Output
+
+The project produces:
+
+- `notes.md`: the most recently generated briefing
+- `saved_briefings/*.md`: archived Markdown briefings
+- `saved_briefings/index.json`: metadata for saved reports
+
+Mermaid rendering in the browser loads Mermaid.js from a CDN; an internet connection is required for diagram rendering.
+
+## Resume and LinkedIn Summary
+
+**Built an AI-powered News Research Agent using Python and CrewAI that automates web research and converts recent news into structured, source-cited briefings. Implemented a two-agent sequential workflow, multi-provider web search with fallback handling, report post-processing, Mermaid/Markdown rendering, a local web interface, briefing history/archive storage, and unit-tested formatting and search behavior.**
+
+## Known Limitations
+
+- Intended for local/prototyping use
+- Demo authentication is not suitable for production
+- Search quality depends on available providers and current web results
+- AI-generated reports should be reviewed for accuracy and may contain uncertain or conflicting information
+
+## Acknowledgments
+
+Built with [CrewAI](https://www.crewai.com/) and inspired by the CrewAI multi-agent project pattern.
