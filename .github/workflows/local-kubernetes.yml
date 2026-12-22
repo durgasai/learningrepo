@@ -1,0 +1,95 @@
+name: Deploy to local Kind cluster
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-kind-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on:
+      - self-hosted
+      - macOS
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+      SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up UV
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install Python
+        run: uv python install 3.12
+
+      - name: Run unit tests
+        env:
+          PYTHONPATH: src
+        run: |
+          uv sync --frozen
+          uv run python -m unittest discover -s tests -v
+
+      - name: Add Docker Desktop CLI to PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if [ -x "$HOME/.docker/bin/docker" ]; then
+            echo "$HOME/.docker/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.docker/bin:$HOME/.local/bin:$PATH"
+          else
+            export PATH="$HOME/.local/bin:$PATH"
+          fi
+          docker --version
+
+      - name: Validate local Kubernetes tools
+        run: |
+          command -v docker
+          command -v kind
+          command -v kubectl
+          docker info
+
+      - name: Create Kind cluster if needed
+        run: |
+          if ! kind get clusters | grep -qx news-agent; then
+            kind create cluster --name news-agent --config k8s/kind-config.yaml
+          fi
+          kubectl config use-context kind-news-agent
+          kubectl cluster-info
+
+      - name: Build and load application image
+        run: |
+          docker build --tag "news-agent:${GITHUB_SHA}" .
+          kind load docker-image "news-agent:${GITHUB_SHA}" --name news-agent
+
+      - name: Create namespace and persistent storage
+        run: kubectl apply -f k8s/base.yaml
+
+      - name: Configure application secrets
+        run: |
+          set -euo pipefail
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::Add OPENAI_API_KEY in the repository Actions secrets."
+            exit 1
+          fi
+          kubectl create secret generic news-agent-secrets \
+            --namespace news-agent \
+            --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY" \
+            --from-literal=TAVILY_API_KEY="${TAVILY_API_KEY:-}" \
+            --from-literal=SERPER_API_KEY="${SERPER_API_KEY:-}" \
+            --dry-run=client \
+            --output=yaml | kubectl apply -f -
+
+      - name: Deploy application
+        run: |
+          sed "s|IMAGE_TAG|${GITHUB_SHA}|g" k8s/deployment.yaml | kubectl apply -f -
+          kubectl rollout status deployment/news-agent --namespace news-agent --timeout=240s
+          kubectl get pods,services,persistentvolumeclaims --namespace news-agent

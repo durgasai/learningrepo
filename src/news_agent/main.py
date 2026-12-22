@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+import os
 import re
 import sys
 import warnings
@@ -149,7 +150,7 @@ def generate_notes(
     notes_path = Path(output_path)
     try:
         NewsAgent().crew().kickoff(inputs=inputs)
-        source_path = Path("notes.md")
+        source_path = Path(os.getenv("NEWS_AGENT_NOTES_PATH", "notes.md"))
         if not source_path.exists():
             raise FileNotFoundError("Crew run completed but notes.md was not created.")
         notes = source_path.read_text(encoding="utf-8")

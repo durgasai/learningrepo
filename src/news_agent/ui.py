@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 import html
+import os
 import re
 import secrets
 import threading
@@ -11,7 +12,7 @@ from news_agent.accounts import authenticate, create_account, initialize_account
 from news_agent.main import generate_notes
 from news_agent.storage import get_briefing, list_briefings
 
-NOTES_PATH = Path("notes.md")
+NOTES_PATH = Path(os.getenv("NEWS_AGENT_NOTES_PATH", "notes.md"))
 
 AUTH_COOKIE_NAME = "news_agent_session"
 _AUTH_SESSIONS = {}
@@ -980,8 +981,9 @@ class NewsAgentHandler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
 
-def run_server(host: str = "127.0.0.1", port: int = 8000):
+def run_server(host: str | None = None, port: int = 8000):
     initialize_accounts_database()
+    host = host or os.getenv("NEWS_AGENT_HOST", "127.0.0.1")
     server = ThreadingHTTPServer((host, port), NewsAgentHandler)
     print(f"News Agent UI running at http://{host}:{port}")
     print("Press Ctrl+C to stop.")

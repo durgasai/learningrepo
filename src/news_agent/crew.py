@@ -1,3 +1,5 @@
+import os
+
 from crewai import Agent, Crew, Process, Task
 from crewai.project import CrewBase, agent, crew, task
 from crewai.agents.agent_builder.base_agent import BaseAgent
@@ -49,7 +51,7 @@ class NewsAgent():
     def reporting_task(self) -> Task:
         return Task(
             config=self.tasks_config['reporting_task'], # type: ignore[index]
-            output_file='notes.md'
+            output_file=os.getenv("NEWS_AGENT_NOTES_PATH", "notes.md")
         )
 
     @crew

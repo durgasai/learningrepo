@@ -1,12 +1,13 @@
 import hashlib
 import hmac
+import os
 import re
 import sqlite3
 import secrets
 from pathlib import Path
 
 
-DATABASE_PATH = Path("data/news_agent.db")
+DATABASE_PATH = Path(os.getenv("NEWS_AGENT_DATABASE_PATH", "data/news_agent.db"))
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{3,32}$")
 PBKDF2_ITERATIONS = 200_000
 

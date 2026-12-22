@@ -114,6 +114,9 @@ tests/
   test_report_postprocessing.py
   test_mermaid_formatting.py
   test_accounts.py
+Dockerfile
+k8s/
+.github/workflows/local-kubernetes.yml
 ```
 
 ## Setup
@@ -150,6 +153,43 @@ SERPER_API_KEY=your_serper_api_key
 ```
 
 At least one LLM provider credential must be available for CrewAI to run. Web search API keys are optional; if neither search key is set, the application uses DuckDuckGo fallback.
+
+## Deploy to a Local Kubernetes Cluster
+
+The project includes a Kind cluster configuration, Kubernetes deployment manifests, a container image, and a GitHub Actions workflow. The workflow runs on a **self-hosted runner on your Mac** because GitHub-hosted runners cannot access a cluster running on your local machine.
+
+### One-time local setup
+
+1. Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+2. Install Kind and kubectl:
+
+   ```bash
+   brew install kind kubectl
+   ```
+
+3. In the repository on GitHub, open **Settings → Actions → Runners → New self-hosted runner**, follow the macOS instructions, and leave the runner online. Ensure the runner has the `self-hosted` and `macOS` labels.
+4. In **Settings → Secrets and variables → Actions**, add:
+   - `OPENAI_API_KEY` (required)
+   - `TAVILY_API_KEY` (optional)
+   - `SERPER_API_KEY` (optional)
+
+Only use a self-hosted runner with workflows from a repository you trust; a workflow running on it can access the local machine and configured repository secrets.
+
+### Deploy
+
+Push to `main`, or go to **Actions → Deploy to local Kind cluster → Run workflow**. The workflow runs the unit tests, creates a Kind cluster if one does not exist, builds and loads the application image, creates the local persistent volume and Kubernetes secret, deploys the app, and waits for the rollout.
+
+Open <http://localhost:8080>. The SQLite account database, saved briefing archive, and latest report are stored on a Kubernetes persistent volume under `/app/persist`.
+
+Useful local commands:
+
+```bash
+kubectl get pods,services,persistentvolumeclaims -n news-agent
+kubectl logs -f deployment/news-agent -n news-agent
+kubectl config use-context kind-news-agent
+```
+
+The PVC survives pod restarts and redeployments, but deleting the Kind cluster also deletes its local persistent volume and data. Back up the data before removing the cluster.
 
 ## Running the Application
 

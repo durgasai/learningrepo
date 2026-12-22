@@ -1,10 +1,11 @@
 import json
+import os
 import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-ARCHIVE_DIR = Path("saved_briefings")
+ARCHIVE_DIR = Path(os.getenv("NEWS_AGENT_ARCHIVE_DIR", "saved_briefings"))
 INDEX_FILE = ARCHIVE_DIR / "index.json"
 
 
